@@ -1,64 +1,68 @@
 # Hybrid-Cloud k3s Backup and Static Delivery
 
-> A self-managed hybrid-cloud project that answers one question: how can a local k3s platform gain static delivery and off-site backup without adding unnecessary always-on compute?
+This portfolio project uses Firebase Hosting for the static website and k3s for
+scheduled, allowlisted configuration inventories encrypted with age before
+upload to a private Google Cloud Storage bucket. Terraform owns Google Cloud
+resources; Kustomize owns Kubernetes resources. This Terraform stack creates
+no GKE cluster, VM, Cloud NAT, load balancer, reserved address, or Cloud Run
+service.
 
-**Status:** Validated · **Type:** Cloud and Platform Project · **Domain:** Reliability and operations
-
-This repository is the public home and documentation for the project described in the
-[Korab Cenaj portfolio case study](https://korab.space/projects/hybrid-cloud-backup-static-platform.html). Content is
-evidence-bounded: what is validated is stated as validated, and open items are listed as
-limitations rather than claims.
-
-## Problem
-
-The site is static, but the platform still needs a credible release path, encrypted Kubernetes metadata backups, scoped Google Cloud access, and an operational trail. Running a VM, GKE cluster, or Cloud Run service for those needs would add cost and another failure domain.
-
-## Solution
-
-Firebase Hosting serves the static files; a k3s CronJob collects allowlisted configuration without requesting Secret objects and records only ConfigMap names and keys, then compresses and age-encrypts the archive before uploading it to private Cloud Storage through Workload Identity Federation. Terraform owns cloud controls, while Kustomize owns the Kubernetes workload and RBAC.
+The latest read-only platform check, on 24 July 2026, found all six k3s nodes
+Ready, 12 HelmReleases and one Kustomization Ready, and all 10 PVCs Bound. It
+also found the Flux Git source retrying an internal DNS dependency, an
+incomplete Longhorn integration on the newest node, and degraded off-site
+backup history. Treat this as a dated operating snapshot, not a permanent
+topology or blanket-health claim.
 
 ## Architecture
 
-The deployment plane moves from Git through the dev-only workflow to Firebase Hosting. The data plane moves from allowlisted k3s configuration through Secret-object exclusion, ConfigMap key-only inventory, compression, age encryption, federated authentication, private Cloud Storage, and structured monitoring. Management and cost controls stay in Terraform.
+The maintained visual source is `../docs/architecture/sources/hybrid-cloud.mmd`;
+generated and public-safe SVGs are maintained by `npm run diagrams`.
 
-- Git repository
-- Validation workflow
-- Firebase Hosting
-- Public HTTPS
-- Local k3s
-- Encrypted backup CronJob
-- Private Cloud Storage
-- Monitoring and budget controls
+- The `dev` workflow is configured to validate and deploy the static site and
+  public-safe technical documentation to Firebase Hosting through short-lived
+  CI federation.
+- k3s projects renewable service-account tokens to a Google Workload Identity
+  Pool. Uploaded public JWKS lets Google validate the private-cluster issuer.
+- The manifests configure a dedicated registry identity to refresh a short-lived
+  private Artifact Registry pull Secret every 30 minutes. This implementation
+  creates and stores no Google service-account key.
+- Terraform grants the backup identity create/get/list permissions on the
+  backup bucket plus project log-writer permission; it does not grant object
+  deletion.
+- The backup CronJob is scheduled for 02:17 and 14:17 UTC. On 16 July 2026 it
+  existed unsuspended, and its latest successful run was recorded at 14:17:53
+  UTC. Its ServiceAccount could not get Kubernetes Secrets. Each run encrypts
+  before upload, compares remote size, and uses daily, weekly, or monthly
+  prefixes with 7, 28, or 90-day retention.
 
-## Validation & Evidence
+## Deploy
 
-- Terraform configuration and state review
-- Kustomize render review
-- Read-only Cloud Asset inventory on 24 July 2026 confirmed Firebase, one active WIF pool/provider, three Cloud Storage buckets, three alert policies, three log metrics, one dashboard, and one uptime check
-- No VM, GKE, Cloud Run, Cloud SQL, or user-managed service-account key was present in the active portfolio project on 24 July 2026
-- The private backup bucket had uniform access, enforced public-access prevention, versioning, and four lifecycle rules
-- Kubernetes CronJob last-success time observed on 16 July 2026
-- Recorded encrypted upload with remote-size comparison on 15 July 2026
-- Recorded decrypt-and-list inspection of a 4,973-byte test archive; no resource apply
-- Firebase apex, www redirect, catalogue, case-study route, security headers, and an unknown-route 404 checked on 24 July 2026
+Before running these commands, render every environment placeholder in the
+Kubernetes templates, refresh `terraform/k3s-jwks.json` from
+`kubectl get --raw /openid/v1/jwks`, and confirm that no rendered Secret values
+or private key material will enter Git.
 
-## Lessons Learned
+```bash
+terraform -chdir=terraform init
+GOOGLE_CLOUD_QUOTA_PROJECT="${GCP_PROJECT_ID:?set the authorized project}" terraform -chdir=terraform plan
+GOOGLE_CLOUD_QUOTA_PROJECT="${GCP_PROJECT_ID:?set the authorized project}" terraform -chdir=terraform apply
+kubectl apply -k kubernetes
+scripts/bootstrap-registry-auth.sh
+```
 
-- Static delivery and private recovery data need different trust, caching, and ownership boundaries even when they share one repository.
-- A decrypt-and-list check removes useful uncertainty, but it must not be described as a restore or an application-recovery drill.
-- Federated identity removes long-lived cloud keys from the cluster while adding issuer, audience, and JWKS dependencies that recovery plans must retain.
+The age identity is local-only and excluded from Git; only its public recipient
+is rendered into the local ConfigMap. Move the identity to offline encrypted
+storage after testing. Refresh and apply the JWKS configuration after any k3s
+signing-key rotation. The repository keeps an empty JWKS placeholder rather
+than publishing environment-specific public key metadata.
 
-## Limitations
-
-- The archive contains selected Kubernetes configuration, not application data, persistent volumes, databases, or every bootstrap dependency.
-- Allowlisting omits Secret objects and ConfigMap data, but literal values can still exist in workload specifications; the archive must be treated as sensitive and remain encrypted.
-- Notification delivery, billing ownership, and DNS-provider state require account-level checks outside the repository.
-- Ten ready snapshots, one Artifact Registry repository, and the provider-created default network remain as reviewable migration residue; the live inventory does not prove they are safe to delete.
-- The recorded recovery check decrypts and lists an archive; it does not apply manifests to a cluster.
-
-## Technologies
-
-Infrastructure Tools, Platform, Reliability, Recovery, Security, Automation
-
----
-See the full case study at [https://korab.space/projects/hybrid-cloud-backup-static-platform.html](https://korab.space/projects/hybrid-cloud-backup-static-platform.html).
+On 24 July 2026, `korab.space` returned HTTP 200 with Firebase Hosting headers,
+`www.korab.space` redirected to the apex, the catalogue and a case-study route
+returned HTTP 200, and an unknown route returned HTTP 404. Aggregate GCP
+inventory confirmed active Firebase, WIF, three buckets, monitoring controls,
+and no VM, GKE, Cloud Run, or Cloud SQL runtime. Ten ready snapshots, one
+Artifact Registry repository, and the default network remain reviewable
+migration residue rather than deletion approval. See
+`docs/static-site-migration.md`. Environment-specific project, site, bucket,
+identity, and DNS values stay outside the repository.
